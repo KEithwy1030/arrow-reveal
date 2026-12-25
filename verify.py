@@ -44,6 +44,15 @@ def main():
         check('loads to board level1 8 arrows', s['ready'] and s['level'] == 1 and s['arrowsLeft'] == 8, s.get('arrowsLeft'))
         check('load <3s', time.time() - t0 < 3)
         pg.screenshot(path=str(SHOTS / 'desktop-01-level1.png'))
+        # art upgrade: 36 generated pics loaded, bg generated, no emoji in main UI
+        pg.wait_for_function("PIC_IMGS.filter(i=>i.complete&&i.naturalWidth>0).length===36", timeout=20000)
+        art = pg.evaluate("""(()=>({pics:PIC_IMGS.filter(i=>i.complete&&i.naturalWidth>0).length,
+          bg:getComputedStyle(document.body).backgroundImage.includes('data:image'),
+          hudEmoji:/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(
+            document.getElementById('hud').innerText+document.getElementById('props').innerText),
+          svgIcons:document.querySelectorAll('#hud svg,#props svg').length}))()""")
+        check('art: 36 generated pics loaded', art['pics'] == 36, art)
+        check('art: generated bg + svg icons, no emoji HUD', art['bg'] and not art['hudEmoji'] and art['svgIcons'] >= 10, art)
         # streak claim
         if pg.is_visible('#streakClaim'):
             coins0 = state(pg)['coins']; pg.click('#streakClaim'); pg.wait_for_timeout(250)
@@ -129,6 +138,8 @@ def main():
         # album: 36 cells, open unlocked, back, locked toast
         pg.click('#btnAlbum'); pg.wait_for_timeout(600)
         check('album 36 cells', pg.evaluate("document.querySelectorAll('.albumCell').length") == 36)
+        check('art: 6 album covers', pg.evaluate("document.querySelectorAll('.albumCover').length") == 6)
+        pg.screenshot(path=str(SHOTS / 'desktop-07-album.png'))
         pg.screenshot(path=str(SHOTS / 'desktop-07-album.png'))
         pg.evaluate("document.querySelector('.albumCell').click()"); pg.wait_for_timeout(400)
         check('pic view opens', state(pg)['modal'] == 'pic')

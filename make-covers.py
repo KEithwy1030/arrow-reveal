@@ -9,16 +9,12 @@ FONT = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
 
 def font(size): return ImageFont.truetype(FONT, size)
 def gradient(w, h, top=(27,31,75), mid=(42,30,92), bot=(18,58,94)):
-    img = Image.new('RGB', (w, h))
-    d = ImageDraw.Draw(img)
-    for y in range(h):
-        t = y / h
-        if t < 0.5:
-            c = tuple(int(top[i] + (mid[i]-top[i]) * t*2) for i in range(3))
-        else:
-            c = tuple(int(mid[i] + (bot[i]-mid[i]) * (t-0.5)*2) for i in range(3))
-        d.line([(0, y), (w, y)], fill=c)
-    return img
+    # generated galaxy art (assets/bg.jpg) cover-cropped as cover backdrop
+    bg = Image.open(ROOT/'assets'/'bg.jpg').convert('RGB')
+    sc = max(w/bg.size[0], h/bg.size[1])
+    bg = bg.resize((int(bg.size[0]*sc)+1, int(bg.size[1]*sc)+1), Image.LANCZOS)
+    x, y = (bg.size[0]-w)//2, (bg.size[1]-h)//2
+    return bg.crop((x, y, x+w, y+h))
 def rounded(img, rad):
     mask = Image.new('L', img.size, 0)
     ImageDraw.Draw(mask).rounded_rectangle([0,0,img.size[0],img.size[1]], rad, fill=255)
