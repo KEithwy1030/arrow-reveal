@@ -102,6 +102,8 @@ def build_crazygames():
     needle = 'const FORCE_DEFAULT_LANG = ""; /*__FORCE_LANG__*/'
     assert needle in s, "FORCE_LANG marker missing"
     s = s.replace(needle, 'const FORCE_DEFAULT_LANG = "en"; /*__FORCE_LANG__*/')
+    import re as _re  # CrazyGames包不带自站GA4
+    s = _re.sub(r"<!-- Google tag.*?gtag\('config'.*?</script>\n", "", s, flags=_re.S)
     out = os.path.join(ROOT, "crazygames-single")
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "index.html"), "w") as f:
