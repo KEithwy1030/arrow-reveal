@@ -161,6 +161,64 @@ def main():
         s = state(pg)
         check('bad save fallback level1', s['ready'] and s['level'] == 1 and s['arrowsLeft'] == 8)
         pg.close()
+
+        # ---------- repair round: economy / challenge / finale / fail penalty ----------
+        pg3 = b.new_page(viewport={'width': 1100, 'height': 900})
+        pg3.on('pageerror', lambda e: errors.append('r:' + str(e)[:160]))
+        pg3.goto(URL); pg3.wait_for_timeout(700)
+        pg3.evaluate("""(()=>{const k='arrow-reveal-save-v1';
+          const d=JSON.parse(localStorage.getItem(k)||'{}');
+          d.coins=600;d.maxUnlocked=20;d.album=[];d.stars={};
+          d.streak={lastClaim:new Date().toISOString().slice(0,10),count:1};
+          localStorage.setItem(k,JSON.stringify(d))})()""")
+        pg3.reload(); pg3.wait_for_timeout(900)
+        s = state(pg3)
+        check('challenge L20: 2 hearts', s['level'] == 20 and s['kind'] == 'challenge' and s['hearts'] == 2, s)
+        check('goal line shows challenge', '限心' in pg3.inner_text('#goalLine'), pg3.inner_text('#goalLine'))
+        c0 = s['coins']; pg3.click('#btnHint'); pg3.wait_for_timeout(200)
+        c1 = state(pg3)['coins']; pg3.click('#btnHint'); pg3.wait_for_timeout(200)
+        s = state(pg3)
+        check('hint price escalates 15->25', c0 - c1 == 15 and c1 - s['coins'] == 25, (c0, c1, s['coins']))
+        check('next hint price 40 shown', s['propCosts']['hint'] == 40 and '40' in pg3.inner_text('#hintCost'))
+        # album coin sink
+        pg3.click('#btnAlbum'); pg3.wait_for_timeout(600)
+        pg3.evaluate("document.querySelectorAll('.albumCell')[1].click()"); pg3.wait_for_timeout(400)
+        check('locked pic opens buy modal', state(pg3)['modal'] == 'buyPic')
+        c0 = state(pg3)['coins']; pg3.click('[data-action="buy"]'); pg3.wait_for_timeout(400)
+        s = state(pg3)
+        check('buy pic spends 120, album+1', c0 - s['coins'] == 120 and s['albumCount'] == 1 and s['modal'] == 'pic', s['coins'])
+        pg3.click('#modalRoot .closeX'); pg3.wait_for_timeout(250)
+        # finale countdown + banner cleared by win modal
+        pg3.click('#btnMap'); pg3.wait_for_timeout(500)
+        pg3.evaluate("document.querySelectorAll('.mapBtn')[0].click()"); pg3.wait_for_timeout(600)
+        guard = 0
+        while state(pg3)['arrowsLeft'] > 3 and guard < 20:
+            clear_one(pg3); guard += 1
+        s = state(pg3)
+        check('finale banner at 3 left', s['arrowsLeft'] == 3 and '最后' in s['banner'], s['banner'])
+        guard = 0
+        while state(pg3)['arrowsLeft'] > 0 and guard < 10:
+            clear_one(pg3); guard += 1
+        pg3.wait_for_selector('[data-action="next"]', timeout=4000)
+        s = state(pg3)
+        check('banner cleared in win modal', s['modal'] == 'win' and s['banner'] == '', repr(s['banner']))
+        # fail penalty + tiered copy (level 2 via next)
+        pg3.click('[data-action="next"]'); pg3.wait_for_timeout(600)
+        c0 = state(pg3)['coins']; guard = 0
+        while state(pg3)['hearts'] > 0 and guard < 12:
+            s = state(pg3)
+            blocked = [a for a in s['arrows'] if a['exitDir'] < 0 and not a['locked']]
+            if not blocked:
+                clear_one(pg3); guard += 1; continue
+            click_arrow(pg3, blocked[0]); guard += 1
+        pg3.wait_for_selector('[data-action="reviveAd"]', timeout=4000)
+        s = state(pg3)
+        check('fail deducts 10 coins', c0 - s['coins'] == 10 and s['failPenalty'] == 10, (c0, s['coins']))
+        check('fail modal tier copy + penalty line',
+              '失败扣' in pg3.inner_text('#modalRoot') and s['banner'] == '',
+              pg3.inner_text('#modalRoot').replace('\n', '/')[:80])
+        pg3.screenshot(path=str(SHOTS / 'desktop-08-fail-tier.png'))
+        pg3.close()
         # ---------- english fresh ----------
         pg2 = b.new_page(viewport={'width': 900, 'height': 800})
         pg2.on('pageerror', lambda e: errors.append('en:' + str(e)[:160]))
@@ -176,6 +234,9 @@ def main():
         s = state(pm)
         check('mobile level1 board', s['level'] == 1 and s['arrowsLeft'] == 8)
         check('mobile no h-overflow', pm.evaluate("document.documentElement.scrollWidth") <= 390)
+        hud = pm.evaluate("""(()=>{const out={};for(const id of ['hearts','coins','levelLabel','btnAlbum','btnMap','btnDaily','btnSettings']){
+          const r=document.getElementById(id).getBoundingClientRect();out[id]=[Math.round(r.left),Math.round(r.right)]}return out})()""")
+        check('mobile HUD all in 390px', all(v[0] >= 0 and v[1] <= 390 for v in hud.values()), hud)
         pg_rect = pm.evaluate("(()=>{const r=document.getElementById('board').getBoundingClientRect();return{w:r.width,h:r.height}})()")
         check('mobile board big', pg_rect['w'] >= 330, pg_rect)
         pm.screenshot(path=str(SHOTS / 'mobile-01-level1.png'))
