@@ -11,7 +11,12 @@ body{font-family:"Baloo 2","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
  background:linear-gradient(160deg,#1b1f4b 0%,#2a1e5c 45%,#123a5e 100%);color:#fff;
  display:flex;justify-content:center}
 #app{width:100%;max-width:520px;height:100dvh;display:flex;flex-direction:column;padding:8px 10px calc(8px + env(safe-area-inset-bottom));gap:6px}
-#hud{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+#hud{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;min-width:0}
+#coins{flex-shrink:1;overflow:hidden;text-overflow:ellipsis;max-width:96px}
+#levelLabel{flex-shrink:0}
+#goalLine{font-size:13px;font-weight:800;opacity:.92;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:17px}
+#board.finale{box-shadow:0 0 0 3px #ffd94d,0 0 34px rgba(255,201,60,.85),0 12px 40px rgba(0,0,0,.5)}
+
 .pill{background:rgba(255,255,255,.13);border:2px solid rgba(255,255,255,.22);border-radius:999px;
  padding:4px 10px;font-weight:800;font-size:16px;display:flex;align-items:center;gap:4px;min-height:36px;white-space:nowrap}
 #hearts{letter-spacing:1px;font-size:15px}
@@ -115,6 +120,7 @@ body{font-family:"Baloo 2","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
 #adBar{height:100%;width:0%;background:linear-gradient(90deg,#37e0a0,#b8f53d)}
 .bigPic{width:min(72vw,300px);border-radius:18px;border:3px solid #ffd94d;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 @media (max-height:700px){.modal h2{font-size:23px}.bigIcon{font-size:44px}}
+@media (max-width:480px){#app{padding:8px 6px calc(8px + env(safe-area-inset-bottom))}#hud{gap:4px}.pill{padding:3px 7px;font-size:14px;min-height:34px}#hearts{font-size:12px;letter-spacing:0}.navBtn{width:40px;height:40px;flex:0 0 40px;font-size:19px}}
 </style>
 </head>
 <body>
@@ -129,6 +135,7 @@ body{font-family:"Baloo 2","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
     <button class="navBtn" id="btnSettings" aria-label="settings">⚙️</button>
   </div>
   <div id="progWrap"><div id="progFill"></div></div>
+  <div id="goalLine"></div>
   <div id="streakBar"><span id="streakText"></span><button id="streakClaim"></button></div>
   <div id="boardWrap">
     <canvas id="board"></canvas>
@@ -138,9 +145,9 @@ body{font-family:"Baloo 2","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   </div>
   <div id="props">
     <div class="pill" id="scorePill">⭐ 0</div>
-    <button class="propBtn" id="btnHint"><span class="ic">💡</span><span class="lb" data-i18n="hint"></span><span class="cost">🪙15</span></button>
+    <button class="propBtn" id="btnHint"><span class="ic">💡</span><span class="lb" data-i18n="hint"></span><span class="cost" id="hintCost">🪙15</span></button>
     <button class="propBtn" id="btnUndo"><span class="ic">↩️</span><span class="lb" data-i18n="undo"></span><span class="cost" id="undoCost">🪙10</span></button>
-    <button class="propBtn" id="btnBomb"><span class="ic">💣</span><span class="lb" data-i18n="bomb"></span><span class="cost">🪙30</span></button>
+    <button class="propBtn" id="btnBomb"><span class="ic">💣</span><span class="lb" data-i18n="bomb"></span><span class="cost" id="bombCost">🪙30</span></button>
   </div>
 </div>
 <div id="modalRoot"></div>
@@ -154,23 +161,32 @@ function hashSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.cha
 const DIRS=[[1,0],[0,1],[-1,0],[0,-1]]; /* E S W N */
 const cellKey=(x,y)=>x+","+y;
 function levelParams(lv){
-  if(lv===1)return{cols:6,rows:8,arrows:8,lenMin:2,lenMax:4,locks:0,doubles:0,rainbows:0};
-  if(lv===2)return{cols:6,rows:8,arrows:10,lenMin:2,lenMax:4,locks:1,doubles:0,rainbows:0};
-  if(lv===3)return{cols:7,rows:9,arrows:16,lenMin:2,lenMax:5,locks:1,doubles:1,rainbows:0};
+  if(lv===1)return{cols:6,rows:8,arrows:8,lenMin:2,lenMax:4,locks:0,doubles:0,rainbows:0,kind:"normal",hearts:3,tangle:3};
+  if(lv===2)return{cols:6,rows:8,arrows:10,lenMin:2,lenMax:4,locks:1,doubles:0,rainbows:0,kind:"normal",hearts:3,tangle:3.4};
+  if(lv===3)return{cols:7,rows:9,arrows:16,lenMin:2,lenMax:5,locks:1,doubles:1,rainbows:0,kind:"normal",hearts:3,tangle:4};
   const t=Math.min(1,(lv-1)/119);
+  const challenge=lv>=10&&lv%10===0;          /* every 10th: 2 hearts, bonus coins */
+  const relief=!challenge&&lv%5===0;           /* every 5th otherwise: breather */
+  const phaseAdj=[-2,0,2,4,1][lv%5];          /* sawtooth within each 5-level block */
+  const arrows=Math.max(10,Math.min(28,
+    Math.round(13+15*Math.pow(t,0.9))+(challenge?2:phaseAdj)));
   return{
-    cols:Math.round(6+4*t), rows:Math.round(8+6*t),
-    arrows:Math.round(11+17*Math.pow(t,0.85)),
-    lenMin:lv<20?2:3, lenMax:lv<10?4:(lv<40?5:6),
-    locks:Math.min(1+Math.floor(lv/16),5),
-    doubles:lv<4?0:Math.min(1+Math.floor(lv/14),4),
-    rainbows:lv<8?0:Math.min(1+Math.floor(lv/34),3)
+    cols:lv<6?6:lv<20?7:lv<50?8:lv<90?9:10,
+    rows:lv<10?8:lv<25?9:lv<45?10:lv<70?11:lv<95?12:lv<110?13:14,
+    arrows,
+    lenMin:lv<15?2:3, lenMax:lv<8?4:(lv<60?5:6),
+    locks:relief?1:Math.min(1+Math.floor(lv/12),4),
+    doubles:relief?1:Math.min(1+Math.floor(lv/16),3),
+    rainbows:lv<6||relief?0:Math.min(1+Math.floor((lv-6)/30),2),
+    kind:challenge?"challenge":(relief?"relief":"normal"),
+    hearts:challenge?2:3,
+    tangle:relief?2.6:(challenge?6.2:3.6+2.4*t)
   };
 }
 function dailyParams(dateStr){
   const r=mulberry32(hashSeed("daily-"+dateStr));
   const lv=25+Math.floor(r()*45);
-  const p=levelParams(lv); p.arrows=Math.min(p.arrows,22);
+  const p=levelParams(lv); p.arrows=Math.min(p.arrows,22); p.kind="normal"; p.hearts=3;
   return p;
 }
 /* Exit dirs an arrow may use, by type. cells are tail->head. */
@@ -287,7 +303,7 @@ function generateOnce(seed,params){
       const bends=cells.reduce((n,c,i)=>i>1&&((c[0]-cells[i-1][0])!==(cells[i-1][0]-cells[i-2][0])||(c[1]-cells[i-1][1])!==(cells[i-1][1]-cells[i-2][1]))?n+1:n,0);
       let spread=0;
       for(const[x,y]of cells)spread+=2.2/(1+(rowOcc[y]||0)+(colOcc[x]||0));
-      const score=blocksExisting(cells)*4+adj*0.18+bends*1.2+spread+rng()*3;
+      const score=blocksExisting(cells)*(params.tangle||4)+adj*0.18+bends*1.2+spread+rng()*3;
       if(score>bestScore){bestScore=score;best=cand}
     }
     return best;
@@ -723,7 +739,14 @@ const STR={
   combo:["连锁！","漂亮！","太厉害了！","神了！"],newPic:"新图入册！",albumProgress:"{a}/36",
   undoLeft:"剩 {n} 次",noUndo:"没有可撤销的",shareText:"我在《箭头揭图》揭开了「{pic}」！来挑战第 {lv} 关 👉",
   shareTitle:"箭头揭图",revived:"❤️+1 继续！",heartLost:"💔",levelLocked:"还没解锁 🔒",
-  totalStars:"⭐ {n}/360",picLocked:"未解锁",soundOn:"开",soundOff:"关"},
+  totalStars:"⭐ {n}/360",picLocked:"未解锁",soundOn:"开",soundOff:"关",
+  failTiers:["才刚揭开一角…","揭了快一半，别急","大半张图都出来了！","就差最后几支箭！"],
+  penaltyLine:"失败扣 {n} 🪙",arrowsLeft:"还剩 {n} 支箭",
+  goal3:"🎯 三星：0失误 · 不用道具 · ≤{n}秒",challengeTag:"⚔️ 限心挑战 2❤️ · 通关+30🪙",
+  reliefTag:"🌿 舒缓关",dailyTag:"📅 每日一图 · 通关+30🪙",
+  perfectBonus:"✨ 完美顺序 +15🪙",speedBonus:"⚡ 速度奖励 +10🪙",challengeBonus:"⚔️ 挑战奖励 +30🪙",
+  finale:["最后 3 支！","最后 2 支！","最后一支！"],
+  unlockPic:"解锁这张图",buyPic:"解锁",priceLine:"🪙 {n} · 你有 🪙 {c}",rarePic:"稀有图"},
  en:{title:"Arrow Reveal",hint:"Hint",undo:"Undo",bomb:"Bomb",level:"Level {n}",daily:"Daily Picture",
   album:"Album",map:"Levels",settings:"Settings",sound:"Sound",vibrate:"Vibration",language:"Language",
   reset:"Reset Save",resetQ:"Erase all progress?",cancel:"Cancel",confirm:"Yes",close:"Close",
@@ -736,7 +759,14 @@ const STR={
   combo:["Combo!","Nice!","Amazing!","Legendary!"],newPic:"New picture!",albumProgress:"{a}/36",
   undoLeft:"{n} left",noUndo:"Nothing to undo",shareText:"I revealed \"{pic}\" in Arrow Reveal! Beat Level {lv} 👉",
   shareTitle:"Arrow Reveal",revived:"❤️+1 Go!",heartLost:"💔",levelLocked:"Locked 🔒",
-  totalStars:"⭐ {n}/360",picLocked:"Locked",soundOn:"On",soundOff:"Off"}};
+  totalStars:"⭐ {n}/360",picLocked:"Locked",soundOn:"On",soundOff:"Off",
+  failTiers:["Just a corner revealed…","Nearly half revealed","Most of the picture is out!","Only a few arrows left!"],
+  penaltyLine:"Fail penalty −{n} 🪙",arrowsLeft:"{n} arrows left",
+  goal3:"🎯 3 stars: no mistakes · no props · ≤{n}s",challengeTag:"⚔️ 2-heart challenge · clear +30🪙",
+  reliefTag:"🌿 Breather level",dailyTag:"📅 Daily picture · clear +30🪙",
+  perfectBonus:"✨ Perfect order +15🪙",speedBonus:"⚡ Speed bonus +10🪙",challengeBonus:"⚔️ Challenge bonus +30🪙",
+  finale:["3 arrows left!","2 arrows left!","Last arrow!"],
+  unlockPic:"Unlock this picture",buyPic:"Unlock",priceLine:"🪙 {n} · you have 🪙 {c}",rarePic:"Rare"}};
 let lang="zh";
 const t=(k,vars)=>{let s=(STR[lang]&&STR[lang][k])||STR.en[k]||k;
   if(vars)for(const v in vars)s=s.replace("{"+v+"}",vars[v]);return s};
@@ -859,6 +889,9 @@ const $=id=>document.getElementById(id);
 const canvas=$("board"),ctx=canvas.getContext("2d");
 const ARROW_COLORS=["#ff6b81","#ffa53d","#ffd93d","#4be38a","#37c8e0","#5e8aff","#b06ee8","#ff7ab0"];
 const COST={hint:15,undo:10,bomb:30};
+const PRICE_LADDER=[1,1.7,2.7,4.2,6]; /* repeat use in one level gets pricey */
+function costOf(prop){const u=G?Math.min(G.propUses[prop],4):0;
+  return Math.round(COST[prop]*PRICE_LADDER[u]/5)*5}
 let G=null,cellPx=48,boardW=300,boardH=400,picCanvas=null;
 let ghosts=[],particles=[],floats=[],confetti=[];
 let shakes={},redFlashes={},revealFx={},prevRevealed=new Set();
@@ -870,12 +903,13 @@ function yesterdayStr(){const d=new Date();d.setDate(d.getDate()-1);return today
 function startLevel(lv){
   const params=levelParams(lv);
   const gen=generateLevel(hashSeed("level-"+lv),params);
-  setupBoard({mode:"level",level:lv,pic:picForLevel(lv),gen});
+  setupBoard({mode:"level",level:lv,pic:picForLevel(lv),gen,params});
 }
 function startDaily(){
   const ds=todayStr();
-  const gen=generateLevel(hashSeed("daily-level-"+ds),dailyParams(ds));
-  setupBoard({mode:"daily",level:0,dateStr:ds,pic:hashSeed("daily-pic-"+ds)%36,gen});
+  const params=dailyParams(ds);
+  const gen=generateLevel(hashSeed("daily-level-"+ds),params);
+  setupBoard({mode:"daily",level:0,dateStr:ds,pic:hashSeed("daily-pic-"+ds)%36,gen,params});
 }
 function setupBoard(cfg){
   const{gen}=cfg;
@@ -889,11 +923,11 @@ function setupBoard(cfg){
     [emptyCells[i],emptyCells[j]]=[emptyCells[j],emptyCells[i]]}
   G={...cfg,cols:gen.cols,rows:gen.rows,arrows:gen.arrows,
     present:new Set(gen.arrows.map(a=>a.id)),totalArrows:gen.arrows.length,
-    hearts:3,combo:0,score:0,mistakes:0,startTs:Date.now(),over:false,won:false,
+    hearts:(cfg.params&&cfg.params.hearts)||3,kind:(cfg.params&&cfg.params.kind)||"normal",combo:0,score:0,mistakes:0,startTs:Date.now(),over:false,won:false,
     undoStack:[],undosLeft:3,bombMode:false,hintId:null,hintUntil:0,
-    lastAction:now(),correctTaps:0,revived:0,failCoinsGiven:false,winCoins:0,doubled:false,
-    emptyCells,arrowCells,emptyRevealed:0,parSecs:gen.arrows.length*7};
-  ghosts=[];particles=[];floats=[];confetti=[];shakes={};redFlashes={};revealFx={};
+    lastAction:now(),correctTaps:0,revived:0,failPenaltyGiven:false,failPenalty:0,winCoins:0,doubled:false,propUses:{hint:0,undo:0,bomb:0},
+    emptyCells,arrowCells,emptyRevealed:0,parSecs:gen.arrows.length*5};
+  ghosts=[];particles=[];floats=[];confetti=[];shakes={};redFlashes={};revealFx={};hideBanner();
   prevRevealed=new Set();updateReveal(true);
   closeModal();resize();updateHUD();updateFinger();
   track("level_start",{mode:cfg.mode,level:cfg.level||0,arrows:G.totalArrows,pic:cfg.pic});
@@ -968,7 +1002,7 @@ function attemptArrow(a){
   clearArrow(a,dir,"tap");
 }
 function mistake(a){
-  G.hearts--;G.mistakes++;G.combo=0;
+  G.hearts--;G.mistakes++;G.combo=0;hideBanner();
   shakes[a.id]=now();redFlashes[a.id]=now();
   SFX.error();vibrate(70);
   const head=a.cells[a.cells.length-1];
@@ -978,17 +1012,19 @@ function mistake(a){
   if(G.hearts<=0)failLevel();
 }
 function clearArrow(a,dir,via){
+  const remBefore=new Set(removableArrows().map(x=>x.id));
   G.present.delete(a.id);
+  const freed=removableArrows().filter(x=>!remBefore.has(x.id)).length;
   G.correctTaps++;G.combo++;
   const mult=Math.min(5,1+Math.floor(G.combo/3));
-  let gain=(10*a.cells.length+G.combo*2)*mult;
+  let gain=(10*a.cells.length+G.combo*2)*mult+freed*8; /* freeing others pays: order matters */
   if(via==="bomb")gain=Math.floor(gain/2);
   G.score+=gain;
   G.undoStack.push({id:a.id,gain});
-  if(via!=="bomb")ghosts.push({arrow:a,dir,t0:now()});
+  if(via!=="bomb")ghosts.push({arrow:a,dir,t0:now(),dur:G.present.size<=3?300:520});
   const head=a.cells[a.cells.length-1];
   const hx=(head[0]+0.5)*cellPx,hy=(head[1]+0.5)*cellPx;
-  floats.push({x:hx,y:hy-cellPx*0.4,text:"+"+gain+(mult>1?" ×"+mult:""),t0:now(),
+  floats.push({x:hx,y:hy-cellPx*0.4,text:"+"+gain+(mult>1?" ×"+mult:"")+(freed>=2?" 🔓×"+freed:""),t0:now(),
     color:mult>=3?"#ffd94d":"#ffffff",size:19+mult*3});
   spawnParticles(hx,hy,arrowColor(a),Math.min(16+G.combo*5,72),G.combo>=5||a.cells.length>=5);
   if(via==="bomb"){SFX.bomb();vibrate(80)}else SFX.slide(G.combo);
@@ -998,11 +1034,17 @@ function clearArrow(a,dir,via){
     SFX.unlock();toast("🔓");
   }
   G.hintId=null;updateReveal();updateHUD();updateFinger();
+  if(G.present.size>=1&&G.present.size<=3){ /* finale: last-3 countdown surge */
+    showBannerText(t("finale")[3-G.present.size],"#ffd94d");
+    sweepStart=now();vibrate(30);
+    spawnParticles(boardW/2,boardH/2,"#ffd94d",46,true);
+    if(G.present.size===1)SFX.unlock();
+  }
   if(G.present.size===0)winLevel();
 }
 function useBomb(a){
   G.bombMode=false;$("btnBomb").classList.remove("armed");
-  if(!spendCoins(COST.bomb))return;
+  if(!spendCoins(costOf("bomb")))return;G.propUses.bomb++;
   track("prop_use",{prop:"bomb",mode:G.mode,level:G.level||0});
   const head=a.cells[a.cells.length-1];
   spawnParticles((head[0]+0.5)*cellPx,(head[1]+0.5)*cellPx,"#ffb340",60,true);
@@ -1011,14 +1053,14 @@ function useBomb(a){
 function useHint(){
   if(!G||G.over||modalName)return;audio();G.lastAction=now();
   const target=bestHint();if(!target)return;
-  if(!spendCoins(COST.hint))return;
-  G.hintId=target.id;G.hintUntil=now()+2600;SFX.hint();
+  if(!spendCoins(costOf("hint")))return;G.propUses.hint++;
+  G.hintId=target.id;G.hintUntil=now()+2600;SFX.hint();updateHUD();
   track("prop_use",{prop:"hint",mode:G.mode,level:G.level||0});
 }
 function useUndo(){
   if(!G||G.over||modalName)return;audio();G.lastAction=now();
   if(G.undosLeft<=0||!G.undoStack.length){toast(t("noUndo"));SFX.locked();return}
-  if(!spendCoins(COST.undo))return;
+  if(!spendCoins(costOf("undo")))return;G.propUses.undo++;
   const last=G.undoStack.pop();
   G.present.add(last.id);G.score=Math.max(0,G.score-last.gain);
   G.undosLeft--;G.combo=0;SFX.undo();
@@ -1028,22 +1070,25 @@ function useUndo(){
 function toggleBomb(){
   if(!G||G.over||modalName)return;audio();G.lastAction=now();
   if(G.bombMode){G.bombMode=false;$("btnBomb").classList.remove("armed");SFX.click();return}
-  if(save.coins<COST.bomb){openEarnModal();return}
+  if(save.coins<costOf("bomb")){openEarnModal();return}
   G.bombMode=true;$("btnBomb").classList.add("armed");SFX.pop();
   toast(t("bombMode"));
 }
 function starsFor(){
   const secs=(Date.now()-G.startTs)/1000;
-  if(G.mistakes===0&&secs<=G.parSecs*2.2)return 3;
-  if(G.mistakes<=2)return 2;
+  const props=G.propUses.hint+G.propUses.undo+G.propUses.bomb;
+  if(G.mistakes===0&&props===0&&secs<=G.parSecs*1.5)return 3;
+  if(G.mistakes<=1&&secs<=G.parSecs*3.5)return 2;
   return 1;
 }
 function winLevel(){
-  G.over=true;G.won=true;updateReveal();updateHUD();updateFinger();
+  G.over=true;G.won=true;hideBanner();updateReveal();updateHUD();updateFinger();
   sweepStart=now();SFX.win();vibrate([40,60,40]);
   spawnConfetti();
   const stars=starsFor();
-  const coins=15+stars*10+(G.mode==="daily"?30:0);
+  const secs=(Date.now()-G.startTs)/1000;
+  G.winPerfect=G.mistakes===0;G.winSpeed=secs<=G.parSecs;
+  const coins=15+stars*10+(G.mode==="daily"?30:0)+(G.winPerfect?15:0)+(G.winSpeed?10:0)+(G.kind==="challenge"?30:0);
   G.winCoins=coins;G.winStars=stars;
   const isNewPic=!save.album.includes(G.pic);
   if(isNewPic)save.album.push(G.pic);
@@ -1060,12 +1105,17 @@ function winLevel(){
   setTimeout(()=>showWinModal(isNewPic),1550);
 }
 function failLevel(){
-  G.over=true;SFX.fail();vibrate(120);updateFinger();
-  let failCoins=0;
-  if(!G.failCoinsGiven){G.failCoinsGiven=true;failCoins=Math.floor(G.score/40)+5;addCoins(failCoins)}
-  G.failCoins=failCoins;
+  G.over=true;SFX.fail();vibrate(120);updateFinger();hideBanner();
+  if(!G.failPenaltyGiven){ /* failing costs coins, once per board */
+    G.failPenaltyGiven=true;
+    const want=G.mode==="daily"?15:10+5*Math.floor(((G.level||1)-1)/15);
+    G.failPenalty=Math.min(save.coins,want);
+    if(G.failPenalty>0){save.coins-=G.failPenalty;persist()}
+  }
+  updateHUD();
   track("level_fail",{mode:G.mode,level:G.level||0,mistakes:G.mistakes,
-    arrowsLeft:G.present.size,secs:Math.round((Date.now()-G.startTs)/1000)});
+    arrowsLeft:G.present.size,penalty:G.failPenalty,
+    secs:Math.round((Date.now()-G.startTs)/1000)});
   setTimeout(showFailModal,700);
 }
 function revive(via){
@@ -1176,6 +1226,8 @@ function draw(){
       ctx.beginPath();ctx.roundRect(px+1.5,py+1.5,cellPx-3,cellPx-3,cellPx*0.18);ctx.fill();
       ctx.fillStyle="rgba(255,255,255,.13)";
       ctx.beginPath();ctx.arc(px+cellPx/2,py+cellPx/2,cellPx*0.07,0,7);ctx.fill();
+      if(G.present.size<=3&&!G.over){ctx.strokeStyle="rgba(255,217,77,"+(0.45+0.4*Math.sin(tNow/160))+")";
+        ctx.lineWidth=2.4;ctx.beginPath();ctx.roundRect(px+2,py+2,cellPx-4,cellPx-4,cellPx*0.18);ctx.stroke()}
     }else{
       const fx=revealFx[k];
       if(fx&&tNow-fx<650){
@@ -1215,9 +1267,9 @@ function draw(){
     drawArrowShape(a,ox,0,1,flash);
   }
   /* sliding ghosts */
-  ghosts=ghosts.filter(gh=>tNow-gh.t0<520);
+  ghosts=ghosts.filter(gh=>tNow-gh.t0<(gh.dur||520));
   for(const gh of ghosts){
-    const p=(tNow-gh.t0)/520,e=p*p;
+    const p=(tNow-gh.t0)/(gh.dur||520),e=p*p;
     const[dx,dy]=DIRS[gh.dir];
     const dist=(Math.max(G.cols,G.rows)+2)*cellPx;
     drawArrowShape(gh.arrow,dx*dist*e,dy*dist*e,1-p*0.85,false);
@@ -1289,29 +1341,39 @@ function updateFinger(){
 }
 function updateHUD(){
   if(!G)return;
-  const maxH=Math.max(3,G.hearts);
+  const maxH=Math.max(G.kind==="challenge"?2:3,G.hearts);
   $("hearts").textContent="❤️".repeat(Math.max(0,G.hearts))+"🖤".repeat(Math.max(0,maxH-G.hearts));
   $("coins").textContent="🪙 "+save.coins;
   $("levelLabel").textContent=G.mode==="daily"?"📅":t("level",{n:G.level});
   $("progFill").style.width=revealedPct()+"%";
   $("scorePill").textContent="⭐ "+G.score;
-  $("undoCost").textContent="🪙"+COST.undo+" · "+G.undosLeft;
+  $("hintCost").textContent="🪙"+costOf("hint");
+  $("bombCost").textContent="🪙"+costOf("bomb");
+  $("undoCost").textContent="🪙"+costOf("undo")+" · "+G.undosLeft;
   $("btnUndo").disabled=G.undosLeft<=0||!G.undoStack.length;
   $("dailyBadge").style.display=save.dailyDone[todayStr()]?"none":"block";
+  canvas.classList.toggle("finale",G.present.size<=3&&!G.over);
+  const tag=G.mode==="daily"?t("dailyTag"):G.kind==="challenge"?t("challengeTag"):
+    G.kind==="relief"?t("reliefTag"):t("goal3",{n:Math.round(G.parSecs*1.5)});
+  $("goalLine").textContent=tag+" · "+t("arrowsLeft",{n:G.present.size});
 }
 function toast(msg,ms=1900){
   const el=$("toast");el.textContent=msg;el.classList.add("show");
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),ms);
 }
-function showComboBanner(combo){
-  const el=$("comboBanner");
-  const tier=combo>=12?3:combo>=8?2:combo>=5?1:0;
-  el.textContent=t("combo")[tier]+" ×"+Math.min(5,1+Math.floor(combo/3));
-  el.style.color=["#8ae8ff","#4be38a","#ffd94d","#ff7ab0"][tier];
+function hideBanner(){const el=$("comboBanner");el.classList.remove("show");el.textContent=""}
+function showBannerText(text,color){
+  const el=$("comboBanner");el.textContent=text;el.style.color=color;
   el.classList.remove("show");void el.offsetWidth;el.classList.add("show");
+}
+function showComboBanner(combo){
+  const tier=combo>=12?3:combo>=8?2:combo>=5?1:0;
+  showBannerText(t("combo")[tier]+" ×"+Math.min(5,1+Math.floor(combo/3)),
+    ["#8ae8ff","#4be38a","#ffd94d","#ff7ab0"][tier]);
 }
 /* ===== Modals ===== */
 function openModal(name,html,dismissable=true){
+  hideBanner();
   modalName=name;modalDismissable=dismissable;
   const root=$("modalRoot");
   root.innerHTML='<div class="modal" role="dialog">'+html+"</div>";
@@ -1352,6 +1414,9 @@ function showWinModal(isNewPic){
       (isNewPic?' · ✨ '+t("newPic"):"")+"</p>"+
     '<div class="starsRow">'+starHtml+"</div>"+
     '<div class="rewardLine">'+t("coinsEarned",{n:G.winCoins})+"</div>"+
+    (G.winPerfect?'<p class="sub" style="margin:0">'+t("perfectBonus")+"</p>":"")+
+    (G.winSpeed?'<p class="sub" style="margin:0">'+t("speedBonus")+"</p>":"")+
+    (G.kind==="challenge"?'<p class="sub" style="margin:0">'+t("challengeBonus")+"</p>":"")+
     '<div class="btnRow">'+
       btn("next","green","▶️ "+t("next"))+
       btn("double","orange","📺 "+t("doubleCoins"))+
@@ -1383,9 +1448,12 @@ function showWinModalRefresh(stars,isNewPic){
 }
 function showFailModal(){
   const pct=Math.round((1-G.present.size/G.totalArrows)*100);
+  const tier=pct>=85?3:pct>=60?2:pct>=30?1:0;
+  const icon=["🌱","🌤️","🔥","💔"][tier];
   const modal=openModal("fail",
-    '<div class="bigIcon">💔</div><h2>'+t("fail")+"</h2>"+
-    '<p class="sub">🖼️ '+pct+"%"+(G.failCoins?' · '+t("coinsEarned",{n:G.failCoins}):"")+"</p>"+
+    '<div class="bigIcon">'+icon+'</div><h2>'+t("failTiers")[tier]+"</h2>"+
+    '<p class="sub">🖼️ '+pct+"% · "+t("arrowsLeft",{n:G.present.size})+
+      (G.failPenalty?' · '+t("penaltyLine",{n:G.failPenalty}):"")+"</p>"+
     '<div class="btnRow">'+btn("reviveShare","pink","📤 "+t("revive"))+"</div>"+
     '<div class="btnRow">'+btn("reviveAd","orange","📺 "+t("revive"))+"</div>"+
     '<div class="btnRow">'+btn("restart","green","↻ "+t("restart"))+
@@ -1483,6 +1551,7 @@ function openMap(){
   const cur=modal.querySelector(".mapBtn.current")||modal.querySelectorAll(".mapBtn")[save.maxUnlocked-1];
   if(cur)setTimeout(()=>cur.scrollIntoView({block:"center"}),60);
 }
+const picPrice=idx=>idx%6===5?200:120; /* last in each album is rare */
 function openAlbum(){
   let html='<button class="closeX" data-action="close">✕</button>'+
     "<h2>🖼️ "+t("album")+"</h2>"+
@@ -1503,17 +1572,37 @@ function openAlbum(){
       const c=picCanvasEl(idx,120,160,!unlocked);c.style.width="100%";c.style.height="auto";
       cell.appendChild(c);
       const nm=document.createElement("div");nm.className="nm";
-      nm.textContent=unlocked?picName(idx):"？？？";
+      nm.textContent=unlocked?picName(idx):"🔒 🪙"+picPrice(idx);
       cell.appendChild(nm);
       cell.addEventListener("click",()=>{
         audio();
-        if(!unlocked){SFX.locked();toast(t("picLocked"));return}
+        if(!unlocked){SFX.click();openBuyPic(idx);return}
         SFX.click();openPicView(idx);
       });
       grid.appendChild(cell);
     }
   });
   track("album_open",{album:save.album.length});
+}
+function openBuyPic(idx){
+  const price=picPrice(idx),rare=idx%6===5;
+  const modal=openModal("buyPic",
+    '<button class="closeX" data-action="close">✕</button>'+
+    '<div id="buyPicImg"></div><h2 style="margin-top:10px">🔒 '+t("unlockPic")+(rare?" · ✨ "+t("rarePic"):"")+"</h2>"+
+    '<p class="sub">'+t("priceLine",{n:price,c:save.coins})+"</p>"+
+    '<div class="btnRow">'+btn("buy","green","🪙 "+t("buyPic")+" · "+price)+
+    btn("back","gray","🖼️ "+t("album"))+"</div>");
+  const c=picCanvasEl(idx,210,280,true);c.className="bigPic";
+  modal.querySelector("#buyPicImg").appendChild(c);
+  const buyBtn=modal.querySelector('[data-action="buy"]');
+  if(save.coins<price)buyBtn.disabled=true;
+  wireButtons(modal,{close:()=>{SFX.click();closeModal()},
+    back:()=>{SFX.click();openAlbum()},
+    buy:()=>{if(save.coins<price)return;
+      save.coins-=price;if(!save.album.includes(idx))save.album.push(idx);
+      persist();updateHUD();SFX.unlock();vibrate(40);
+      track("album_buy",{pic:idx,price,album:save.album.length});
+      toast("✨ "+t("newPic"));openPicView(idx)}});
 }
 function openPicView(idx){
   const modal=openModal("pic",
@@ -1642,7 +1731,9 @@ window.gameState=function(){
     hearts:G.hearts,coins:save.coins,score:G.score,combo:G.combo,mistakes:G.mistakes,
     arrowsLeft:G.present.size,totalArrows:G.totalArrows,over:G.over,won:G.won,
     modal:modalName,pic:G.pic,picName:picName(G.pic),revealedPct:revealedPct(),
-    undosLeft:G.undosLeft,bombMode:G.bombMode,albumCount:save.album.length,
+    undosLeft:G.undosLeft,bombMode:G.bombMode,albumCount:save.album.length,kind:G.kind,
+    propCosts:{hint:costOf("hint"),undo:costOf("undo"),bomb:costOf("bomb")},
+    failPenalty:G.failPenalty,banner:$("comboBanner").textContent,
     maxUnlocked:save.maxUnlocked,
     totalStars:Object.values(save.stars).reduce((a,b)=>a+(b||0),0),
     removableIds:removableArrows().map(a=>a.id),
